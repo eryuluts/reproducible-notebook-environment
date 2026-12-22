@@ -1,0 +1,24 @@
+FROM debian:bookworm-slim
+
+ARG DEBIAN_FRONTEND=noninteractive
+ENV LOCAL=/opt/env \
+    LC_ALL=C.UTF-8 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1 \
+    PYTHONHASHSEED=0
+
+RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::https::Verify-Peer=false update \
+    && apt-get -o Acquire::https::Verify-Peer=false install -y --no-install-recommends ca-certificates \
+    && apt-get update && apt-get install -y --no-install-recommends \
+      r-base python3-venv build-essential make curl tar \
+      libzmq3-dev libcurl4-openssl-dev libssl-dev libxml2-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /work
+COPY Makefile _quarto.yml ./
+COPY misc/env/ ./misc/env/
+RUN make setup
+
+COPY . .
+CMD ["make", "render-exec"]

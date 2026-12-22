@@ -1,0 +1,4 @@
+.local/
+artifacts
+.git/
+.ipynb_checkpoints/

@@ -1,0 +1,9 @@
+.local/
+artifacts
+.ipynb_checkpoints/
+__pycache__/
+*.pyc
+.Rhistory
+.RData
+/.quarto/
+**/*.quarto_ipynb
