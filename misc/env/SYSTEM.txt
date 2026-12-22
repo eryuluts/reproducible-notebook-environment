@@ -1,0 +1,9 @@
+# Snapshot: 2026-12-22
+CRAN_DATE=2026-12-21
+QUARTO_VER=1.12.4
+Linux 6.8.0-52-generic x86_64
+PRETTY_NAME="Ubuntu 24.04.3 LTS"
+VERSION_ID="24.04"
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0
+R version 4.5.2 (2025-10-31) -- "[Not] Part in a Rumble"
+Python 3.12.3

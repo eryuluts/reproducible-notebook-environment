@@ -32,7 +32,7 @@ JUP_PORT      ?= 8888
 QUARTO_PORT   ?= 4200
 TMUX_SESS     := jup-$(PROJECT)
 IMAGE_NAME    ?= $(PROJECT):latest
-CONTAINER     ?= podman
+CONTAINER     := podman
 IMAGE_ARCHIVE ?= $(ARTIFACTS)/$(PROJECT)-image.tar.zst
 
 LOCAL_ENV     := JUPYTER_PATH="$(JUP_DATA)" R_LIBS_USER="$(RLIB)" QUARTO_PYTHON="$(VENV)/bin/python"
@@ -40,10 +40,15 @@ LOCAL_ENV     := JUPYTER_PATH="$(JUP_DATA)" R_LIBS_USER="$(RLIB)" QUARTO_PYTHON=
 # --- Kernel  ---
 KERNEL_TMPLS  := $(wildcard $(ENV_DIR)/kernels/*.json.tmpl)
 
+# --- Test Related ---
+TESTS_DIR := $(MISC)/tests
+TEST_NB       := $(TESTS_DIR)/tests/test.ipynb
+
 .PHONY: help setup setup-r setup-py setup-quarto setup-kernels env-freeze \
         jup-start jup-lab jup-list jup-stop kernel-register kernel-unregister \
         nb-clean nb-exec render render-exec preview quarto-check \
-        container-build container-render container-save clean clean-env
+        container-build container-render container-save clean clean-env \
+		test test-nb test-env test-container
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -155,8 +160,8 @@ quarto-check: setup-quarto ## Verify local Quarto + Jupyter + kernels
 	$(LOCAL_ENV) "$(QUARTO_BIN)" check jupyter
 
 # --- Publication Freeze ---
-container-build: ## Build frozen OCI image from env/Containerfile
-	$(CONTAINER) build -f "$(ENV_DIR)/Containerfile" -t $(IMAGE_NAME) .
+container-build: ## Build frozen OCI image from misc/env/Containerfile
+	$(CONTAINER) build -f "$(ENV_DIR)/Containerfile" --ignorefile "$(ENV_DIR)/containerignore" -t $(IMAGE_NAME) .
 
 container-render: ## Reproduce notebook execution & HTML offline inside container
 	@mkdir -p "$(ARTIFACTS)"
@@ -178,3 +183,40 @@ clean: ## Remove generated outputs in artifacts/
 
 clean-env: jup-stop kernel-unregister ## Remove .local/ and kernel symlinks
 	@rm -rf "$(LOCAL)"
+
+
+# --- Verification & Tests ---
+test-env: setup-kernels ## Smoke-test R, IRkernel, Python venv, Quarto version, and kernelspecs
+	@echo "[1/4] R + IRkernel..."
+	@R_LIBS_USER="$(RLIB)" Rscript -e 'stopifnot(requireNamespace("IRkernel", quietly=TRUE))'
+	@echo "[2/4] Python venv..."
+	@"$(VENV)/bin/python" -c 'import ipykernel, nbconvert, yaml, numpy, scipy'
+	@echo "[3/4] Quarto == $(QUARTO_VER)..."
+	@test "$$("$(QUARTO_BIN)" --version)" = "$(QUARTO_VER)"
+	@echo "[4/4] Rendered kernel.json files..."
+	@"$(VENV)/bin/python" -c 'import glob,json,os,sys; ks=sorted(glob.glob("$(JUP_DATA)/kernels/*/kernel.json")); bad=[p for p in ks if not os.path.isfile(json.load(open(p))["argv"][0])]; sys.exit("No kernels found" if not ks else ("Broken argv[0]: %s" % bad if bad else 0))'
+	@echo "Environment OK."
+
+test-nb: setup-quarto setup-kernels ## End-to-end smoke test via misc/tests/test.ipynb
+	@echo "[nb] Executing & rendering $(TEST_NB)..."
+	@trap 'rm -rf /tmp/test-smoke.ipynb /tmp/test-smoke.html /tmp/test-smoke_files' EXIT INT TERM; \
+	$(LOCAL_ENV) "$(VENV)/bin/python" -m nbconvert --log-level=WARN --to notebook --execute "$(TEST_NB)" --output-dir /tmp --output test-smoke.ipynb && \
+	$(LOCAL_ENV) "$(QUARTO_BIN)" render /tmp/test-smoke.ipynb --to html --embed-resources --quiet && \
+	grep -q "OK_42" /tmp/test-smoke.html
+	@echo "Notebook pipeline OK."
+
+test: test-env test-nb ## Run env checks, notebook smoke test, and all misc/tests/test_*.{R,py}
+	@for f in $(TESTS_DIR)/test_*.R; do \
+	  [ -f "$$f" ] || continue; \
+	  echo "Running $$f..."; \
+	  R_LIBS_USER="$(RLIB)" Rscript "$$f" || exit 1; \
+	done
+	@for f in $(TESTS_DIR)/test_*.py; do \
+	  [ -f "$$f" ] || continue; \
+	  echo "Running $$f..."; \
+	  "$(VENV)/bin/python" "$$f" || exit 1; \
+	done
+	@echo "All tests passed."
+
+test-container: container-build ## Fast offline clean-room check inside container
+	$(CONTAINER) run --rm --network=none -v "$(CURDIR):/work" -w /work $(IMAGE_NAME) make test
